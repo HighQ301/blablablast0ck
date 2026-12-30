@@ -1,4 +1,6 @@
-"""Check an HP product page (French store) and send a Discord alert if in stock.
+"""Check HP product pages (French store) and send a Discord alert for each in stock.
+
+PRODUCT_URL holds one or more addresses, one per line.
 
 This runs in a public repository, so its logs are public. Never print the URLs,
 the page content, or exception messages (Playwright and requests include URLs
@@ -103,35 +105,46 @@ def check_page(url):
 
 
 def send_alert(webhook_url, product_url):
-    response = requests.post(
-        webhook_url,
-        json={"content": f"🟢 Le PC HP est en stock !\n{product_url}"},
-        timeout=30,
-    )
+    try:
+        response = requests.post(
+            webhook_url,
+            json={"content": f"🟢 Le PC HP est en stock !\n{product_url}"},
+            timeout=30,
+        )
+    except requests.RequestException:
+        return False
     return response.ok
 
 
+def check_product(product_url, webhook_url):
+    """Check one product, print its status, and return whether all went well."""
+    status = check_page(product_url)
+    if status == OUT_OF_STOCK:
+        print("Status: out of stock", flush=True)
+        return True
+    if status == UNKNOWN:
+        print("Status: unknown - page did not load or its layout changed", flush=True)
+        return False
+    if not send_alert(webhook_url, product_url):
+        print("Status: in stock - could not send the Discord alert", flush=True)
+        return False
+    print("Status: in stock - alert sent", flush=True)
+    return True
+
+
 def main():
-    product_url = os.environ.get("PRODUCT_URL", "").strip()
+    product_urls = os.environ.get("PRODUCT_URL", "").split()
     webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-    if not product_url or not webhook_url:
+    if not product_urls or not webhook_url:
         print("Error: PRODUCT_URL and DISCORD_WEBHOOK_URL must both be set.")
         return 1
 
-    print("Checking page...", flush=True)
-    status = check_page(product_url)
-
-    if status == OUT_OF_STOCK:
-        print("Status: out of stock")
-        return 0
-    if status == UNKNOWN:
-        print("Status: unknown - page did not load or its layout changed")
-        return 1
-    if not send_alert(webhook_url, product_url):
-        print("Status: in stock - Discord rejected the alert")
-        return 1
-    print("Status: in stock - alert sent")
-    return 0
+    all_ok = True
+    for number, product_url in enumerate(product_urls, start=1):
+        print(f"Checking page {number} of {len(product_urls)}...", flush=True)
+        if not check_product(product_url, webhook_url):
+            all_ok = False
+    return 0 if all_ok else 1
 
 
 if __name__ == "__main__":
